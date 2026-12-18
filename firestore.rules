@@ -1,0 +1,235 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny all reads and writes unless explicitly matched below.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Shared Primitives ----------
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidJobDocId(jobId) {
+      return isValidId(jobId) && jobId.matches('^job_[0-9a-f]{48}$');
+    }
+
+    function isValidStatus(status) {
+      return status is string && status in [
+        'Saved',
+        'Applied',
+        'Interview',
+        'Offer',
+        'Rejected',
+        'Not interested'
+      ];
+    }
+
+    function isValidOptionalUrl(url) {
+      return url is string && url.size() <= 2048 && (url == '' || url.matches('^https?://.+$'));
+    }
+
+    function isValidOptionalDate(dateStr) {
+      return dateStr is string && dateStr.size() <= 10 && (dateStr == '' || dateStr.matches('^\\d{4}-\\d{2}-\\d{2}$'));
+    }
+
+    // ---------- Master Gate Helpers ----------
+
+    function userDocPath(userId) {
+      return /databases/$(database)/documents/users/$(userId);
+    }
+
+    function parentUserExists(userId) {
+      return exists(userDocPath(userId)) && get(userDocPath(userId)).data.uid == request.auth.uid;
+    }
+
+    function parentUserExistsAfter(userId) {
+      return existsAfter(userDocPath(userId)) && getAfter(userDocPath(userId)).data.uid == request.auth.uid;
+    }
+
+    // ---------- Entity Validation Blueprints (Anti-Update-Gap) ----------
+
+    function isValidUserAccount(data, userId) {
+      return data is map
+        && data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && request.auth.token.email is string
+        && data.email == request.auth.token.email
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTrackedJob(data, userId) {
+      return data is map
+        && data.keys().hasAll([
+          'userId',
+          'jobKey',
+          'company',
+          'title',
+          'location',
+          'applyLink',
+          'sourceUrl',
+          'source',
+          'status',
+          'date',
+          'notes',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'jobKey',
+          'company',
+          'title',
+          'location',
+          'applyLink',
+          'sourceUrl',
+          'source',
+          'status',
+          'date',
+          'notes',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.userId is string
+        && data.userId.size() >= 1
+        && data.userId.size() <= 128
+        && data.userId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.userId == request.auth.uid
+        && data.userId == userId
+        && data.jobKey is string
+        && data.jobKey.size() >= 1
+        && data.jobKey.size() <= 400
+        && data.company is string
+        && data.company.size() >= 1
+        && data.company.size() <= 160
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 200
+        && data.location is string
+        && data.location.size() <= 160
+        && isValidOptionalUrl(data.applyLink)
+        && isValidOptionalUrl(data.sourceUrl)
+        && data.source is string
+        && data.source.size() <= 100
+        && isValidStatus(data.status)
+        && isValidOptionalDate(data.date)
+        && (data.status != 'Applied' || data.date != '')
+        && data.notes is string
+        && data.notes.size() <= 2000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // ---------- Collections ----------
+
+    // Minimal per-user account root (UID and verified email only; strictly private).
+    match /users/{userId} {
+      allow get: if isValidId(userId)
+        && isOwner(userId)
+        && (resource == null || existing().uid == request.auth.uid);
+
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidUserAccount(incoming(), userId)
+        && isValidId(userId)
+        && isOwner(userId)
+        && existing().uid == request.auth.uid
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: sync verified email or touch updatedAt
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt'])
+        );
+
+      allow delete: if isValidId(userId)
+        && isOwner(userId)
+        && (resource == null || existing().uid == request.auth.uid);
+
+      // Per-user job tracker subcollection.
+      match /trackedJobs/{jobId} {
+        allow get: if isValidId(userId)
+          && isValidId(jobId)
+          && isOwner(userId)
+          && (resource == null || (existing().userId == request.auth.uid && parentUserExists(userId)));
+
+        // Enforce owner isolation directly against resource.data (no client delegation).
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && resource.data.userId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidJobDocId(jobId)
+          && isOwner(userId)
+          && isValidTrackedJob(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExistsAfter(userId);
+
+        // Validation blueprint wraps the entire update logic; action-based key allowlists.
+        allow update: if isValidTrackedJob(incoming(), userId)
+          && isValidId(userId)
+          && isValidId(jobId)
+          && isOwner(userId)
+          && existing().userId == request.auth.uid
+          && incoming().userId == existing().userId
+          && incoming().jobKey == existing().jobKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action: update status and/or applied date
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'date', 'updatedAt']) ||
+            // Action: update user notes
+            incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'updatedAt']) ||
+            // Action: update status, date, and notes together (e.g., Applied modal)
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'date', 'notes', 'updatedAt'])
+          )
+          && parentUserExists(userId);
+
+        allow delete: if isValidId(userId)
+          && isValidId(jobId)
+          && isOwner(userId)
+          && (resource == null || existing().userId == request.auth.uid);
+      }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "StartupMatch",
+  "description": "See who's hiring for your role right now. Matches from Indian startups and established companies, with a contact and a draft email for each. We don't store your resume. If you sign in, we save only your job tracker.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

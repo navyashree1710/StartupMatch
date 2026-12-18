@@ -1,0 +1,151 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Minimal per-user account record containing only the Google Auth UID and verified email. Never stores resumes, GitHub data, LinkedIn links, or profile summaries.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Authentication UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email address from Google sign-in.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the account record was created (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the account record was last updated."
+        }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "TrackedJob": {
+      "title": "TrackedJob",
+      "description": "A single job tracked by a signed-in user, keyed by a deterministic hash of normalized company + title + location.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID matching the parent user document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "jobKey": {
+          "type": "string",
+          "description": "Normalized key made of lowercase, trimmed company + title + location.",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "company": {
+          "type": "string",
+          "description": "Employer or company name.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "title": {
+          "type": "string",
+          "description": "Job title or role name.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "location": {
+          "type": "string",
+          "description": "Job location text.",
+          "minLength": 0,
+          "maxLength": 160
+        },
+        "applyLink": {
+          "type": "string",
+          "format": "uri",
+          "description": "Direct apply URL (http/https) or empty string if unavailable.",
+          "minLength": 0,
+          "maxLength": 2048,
+          "pattern": "^(|https?://.+)$"
+        },
+        "sourceUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Original job posting URL (http/https) or empty string if unavailable.",
+          "minLength": 0,
+          "maxLength": 2048,
+          "pattern": "^(|https?://.+)$"
+        },
+        "source": {
+          "type": "string",
+          "description": "Source label where the job was discovered (e.g. Adzuna India, Greenhouse).",
+          "minLength": 0,
+          "maxLength": 100
+        },
+        "status": {
+          "type": "string",
+          "description": "Current application tracking status.",
+          "enum": ["Saved", "Applied", "Interview", "Offer", "Rejected", "Not interested"],
+          "minLength": 4,
+          "maxLength": 20
+        },
+        "date": {
+          "type": "string",
+          "description": "Date applied in YYYY-MM-DD format, or empty string when not yet applied.",
+          "minLength": 0,
+          "maxLength": 10,
+          "pattern": "^(|\\d{4}-\\d{2}-\\d{2})$"
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional user notes about the application.",
+          "minLength": 0,
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the tracked entry was created (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the tracked entry was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "jobKey",
+        "company",
+        "title",
+        "location",
+        "applyLink",
+        "sourceUrl",
+        "source",
+        "status",
+        "date",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private minimal account record for each signed-in Google user (UID and email only). Owner-only read/write; no list access."
+    },
+    "/users/{userId}/trackedJobs/{jobId}": {
+      "schema": { "$ref": "#/entities/TrackedJob" },
+      "description": "Per-user job tracker entries keyed by deterministic SHA-256 prefix of normalized company + title + location. Strictly owner-only."
+    }
+  }
+}
